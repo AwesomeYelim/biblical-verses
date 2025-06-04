@@ -78,6 +78,11 @@ body {
       .text_area {
         @include flex(initial, initial, column);
         text-align: center;
+        p {
+          white-space: normal;
+          word-break: keep-all;
+          overflow-wrap: break-word;
+        }
       }
 
       .sns_icon {
