@@ -1,5 +1,3 @@
-@import url("https://cdn.jsdelivr.net/npm/galmuri/dist/galmuri.css");
-
 @mixin flex($align, $justify, $direction: row) {
   display: flex;
   align-items: $align;
@@ -7,155 +5,231 @@
   flex-direction: $direction;
 }
 
+$cream: #fdf3df;
+$gold: #e2b453;
+$wine: #7a3b3b;
+
+html,
 body {
-  @include flex(center, center);
-  height: 100vh;
+  height: 100%;
   margin: 0;
-  background-color: #fff8ef;
+}
+
+body {
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 38%, #6a2f30 0%, #34171a 52%, #170b0c 100%);
+  color: $cream;
 }
 
 .lection_wrap {
-  @include flex(center, initial, column);
-  position: relative;
-  margin-top: 100px;
-  width: 50%;
+  position: fixed;
+  inset: 0;
+  @include flex(center, space-between, column);
+  box-sizing: border-box;
+  padding: max(28px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom));
 
-  .letter {
-    position: relative;
-    display: block;
-    width: 530px;
-    height: 260px;
-    margin-top: 140px;
-    .modal {
-      @include flex(center, center, column);
-      position: absolute;
-      gap: 20px;
-      transform: scale(0.7);
-      padding: 30px;
-      box-sizing: border-box;
-      width: 250px;
-      height: fit-content;
-      border-radius: 35% 35% 0 0;
-      background-color: #f2e3d1;
-      opacity: 0;
-      animation: move 1.3s;
-      animation-fill-mode: both;
-      color: #150d0d;
-      font-family: "Galmuri9", sans-serif;
-      font-weight: 600;
-      @keyframes move {
-        30% {
-          transform: scale(0.7) rotateY(180deg);
-        }
-        50% {
-          transform: scale(0.7) rotateY(360deg);
-        }
-        70% {
-          transform: scale(0.7) rotateY(540deg);
-        }
-        100% {
-          opacity: 1;
-          transform: scale(0.7) rotateY(720deg);
-        }
-      }
-      &:before {
-        content: "";
-        position: absolute;
-        top: 20px;
-        width: 30px;
-        height: 10px;
-        background-color: #ffffff;
-        border-radius: 5px;
-      }
+  .gift-canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    cursor: pointer;
+    touch-action: none;
+  }
 
-      .top_img {
-        margin-top: 30px;
-      }
-      .bottom_img {
-        z-index: -1;
-      }
-
-      .text_area {
-        @include flex(initial, initial, column);
-        text-align: center;
-        p {
-          white-space: normal;
-          word-break: keep-all;
-          overflow-wrap: break-word;
-        }
-      }
-
-      .sns_icon {
-        display: flex;
-        gap: 5px;
-        > img {
-          cursor: pointer;
-        }
-      }
-    }
-    .line {
-      position: absolute;
-      top: -78px;
-    }
-
-    > img {
-      position: absolute;
-      transition: 0.5s all;
-      &.letter-back {
-        // top: -10px;
-        left: 0;
-        z-index: 0;
-      }
-      &.letter-after {
-        // top: 50px;
-        left: 0;
-        z-index: 7;
-      }
-      &.letter-cover {
-        // top: 50px;
-        left: 0;
-        z-index: 0;
+  .card-fallback {
+    position: absolute;
+    top: 46%;
+    left: 50%;
+    height: min(64vh, 132vw);
+    border-radius: 12px;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+    transform: translate(-50%, -50%);
+    animation: card-in 0.6s ease-out both;
+    @keyframes card-in {
+      from {
+        opacity: 0;
+        transform: translate(-50%, -44%);
       }
     }
   }
 
-  .lection-button {
-    font-family: "Galmuri14", sans-serif;
-    margin-top: 100px;
-    margin-bottom: 30px;
-    width: 500px;
-    height: 30px;
-    background-color: #7a3b3bb1;
-    border: 1px solid #ccc;
+  .title {
+    position: relative;
+    @include flex(center, center, column);
+    gap: 2px;
+    pointer-events: none;
+    text-shadow: 0 2px 12px rgba(0, 0, 0, 0.5);
+    transition: opacity 0.6s;
+    > strong {
+      font-size: clamp(2.2rem, 7vw, 3.4rem);
+      color: $gold;
+      letter-spacing: 0.08em;
+    }
+    > span {
+      font-size: clamp(0.95rem, 3.4vw, 1.25rem);
+      letter-spacing: 0.12em;
+    }
+  }
+  &.opening .title,
+  &.done .title {
+    opacity: 0;
+  }
+
+  .panel {
+    position: relative;
+    @include flex(stretch, center, column);
+    gap: 10px;
+    width: min(360px, 100%);
+    animation: panel-in 0.5s ease-out both;
+    @keyframes panel-in {
+      from {
+        opacity: 0;
+        transform: translateY(12px);
+      }
+    }
+  }
+
+  .name-input,
+  .role-select,
+  button {
+    height: 46px;
+    box-sizing: border-box;
+    border-radius: 23px;
+    font-family: inherit;
+    font-size: 1rem;
+  }
+
+  .name-row {
+    display: flex;
+    gap: 8px;
+    .name-input {
+      flex: 1;
+      min-width: 0;
+    }
+  }
+
+  .role-select {
+    padding: 0 14px;
+    option {
+      color: #2a1a14;
+    }
+  }
+
+  .name-input,
+  .role-select {
+    border: 1px solid rgba($cream, 0.35);
+    background-color: rgba(0, 0, 0, 0.28);
+    color: $cream;
+    text-align: center;
+    outline: none;
+  }
+
+  .name-input {
+    padding: 0 18px;
+    &::placeholder {
+      color: rgba($cream, 0.55);
+    }
+    &:focus {
+      border-color: $gold;
+    }
+  }
+
+  button {
+    border: none;
     cursor: pointer;
-    bottom: 20px;
-    font-size: 0.8rem;
-    color: #ffffff;
+    font-weight: 700;
+    transition: transform 0.15s;
+    &:active {
+      transform: scale(0.97);
+    }
+  }
+
+  .lection-button,
+  .share_btn {
+    background: linear-gradient(180deg, #f1cc78, #d39f3b);
+    color: #3a1c14;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
   }
 
   .after_img_btn {
-    @include flex(flex-end, flex-end);
-    width: 100%;
-    height: 100px;
-    margin-top: 30px;
-    gap: 10px;
-    > button {
-      // width: 30px;
-      height: 30px;
-      background-color: transparent;
-      border: none;
-      cursor: pointer;
-      &.refresh_btn {
-        border: 1px solid #150d0d;
-        color: #150d0d;
-        border-radius: 3px;
-      }
+    flex-direction: row;
+    flex-wrap: wrap;
+    button {
+      flex: 1 1 40%;
     }
   }
-}
 
-@media (max-width: 768px) {
-  .lection_wrap {
-    transform: scale(0.7);
+  .link_btn,
+  .down_btn,
+  .refresh_btn,
+  .history-buttons button {
+    border: 1px solid rgba($cream, 0.45);
+    background-color: rgba(0, 0, 0, 0.28);
+    color: $cream;
+  }
+
+  .gift-to {
+    margin: 0 0 4px;
+    text-align: center;
+    font-size: 1.1rem;
+    color: $gold;
+  }
+
+  .text-button {
+    height: 32px;
+    background: none;
+    font-weight: 400;
+    font-size: 0.9rem;
+    color: rgba($cream, 0.75);
+    text-decoration: underline;
+  }
+
+  .history {
+    position: relative;
+    @include flex(stretch, flex-start, column);
+    gap: 10px;
+    width: min(420px, 100%);
+    max-height: 70vh;
+    padding: 16px;
+    box-sizing: border-box;
+    border: 1px solid rgba($gold, 0.5);
+    border-radius: 18px;
+    background-color: rgba(30, 12, 14, 0.92);
+    ul {
+      margin: 0;
+      padding: 0;
+      overflow-y: auto;
+      list-style: none;
+    }
+    li {
+      padding: 10px 0;
+      border-bottom: 1px solid rgba($cream, 0.15);
+    }
+    b {
+      color: $gold;
+    }
+    p {
+      margin: 6px 0 0;
+      line-height: 1.6;
+      word-break: keep-all;
+      color: $cream;
+    }
+  }
+
+  .history-buttons {
+    display: flex;
+    gap: 8px;
+    button {
+      flex: 1;
+    }
+  }
+
+  .hint {
+    position: relative;
+    margin: 0 0 12px;
+    font-size: 0.9rem;
+    color: rgba($cream, 0.7);
+    pointer-events: none;
   }
 }
