@@ -5,6 +5,9 @@ export interface GiftScene {
   open: (onDone: () => void) => void;
   /** 카드 앞면 그림을 바꾼다. 재생 중에 불러도 된다 */
   setCard: (card: HTMLCanvasElement) => void;
+  /** 다 나온 카드가 화면에서 차지하는 자리(캔버스 기준 px). 같은 자리에 원본 이미지를 얹어 글씨를 선명하게 보여 준다 */
+  cardRect: () => { left: number; top: number; width: number; height: number };
+  showCard: (visible: boolean) => void;
   /** 재생 중이면 끝 장면으로 건너뛴다 */
   skip: () => void;
   /** 닫힌 상자로 되돌린다 */
@@ -170,8 +173,8 @@ const linerTexture = () => {
   return tex;
 };
 
-/** 고리와 꼬리 두 가닥으로 된 나비매듭. 위(+y)로 솟고 꼬리는 +z 쪽으로 늘어진다. full 이면 앞뒤 고리를 더한다 */
-const makeBow = (mat: THREE.Material, size: number, full: boolean) => {
+/** 고리 둘과 꼬리 두 가닥으로 된 나비매듭. 위(+y)로 솟고 꼬리는 +z 쪽으로 늘어진다 */
+const makeBow = (mat: THREE.Material, size: number) => {
   const bow = new THREE.Group();
   const steps = Array.from({ length: 29 }, (_, i) => i / 28);
   const loop = (length: number) =>
@@ -191,22 +194,19 @@ const makeBow = (mat: THREE.Material, size: number, full: boolean) => {
 
     mesh.rotation.y = angle;
     bow.add(mesh);
+
+    return mesh;
   };
   const knot = new THREE.Mesh(new THREE.SphereGeometry(0.09 * size, 16, 12), mat);
 
-  add(loop(0.4 * size), 0.15);
-  add(loop(0.4 * size), Math.PI - 0.15);
-  if (full) {
-    add(loop(0.3 * size), Math.PI / 2 + 0.2);
-    add(loop(0.3 * size), -Math.PI / 2 - 0.2);
-  }
-  add(tail, -Math.PI / 2 + 0.5);
-  add(tail, -Math.PI / 2 - 0.5);
+  const loops = [add(loop(0.4 * size), 0.15), add(loop(0.4 * size), Math.PI - 0.15)];
+  const tails = [add(tail, -Math.PI / 2 + 0.5), add(tail, -Math.PI / 2 - 0.5)];
+
   knot.scale.y = 0.75;
   knot.position.y = 0.04 * size;
   bow.add(knot);
 
-  return bow;
+  return { group: bow, loops, tails, knot };
 };
 
 /** WebGL 을 쓸 수 없으면 null */
@@ -302,7 +302,7 @@ export const createGiftScene = (canvas: HTMLCanvasElement): GiftScene | null => 
   const lidTop = new THREE.Mesh(new THREE.BoxGeometry(BOX + 0.14, 0.24, BOX + 0.14), red);
   const lidBandX = new THREE.Mesh(new THREE.BoxGeometry(BOX + 0.16, 0.25, 0.24), gold);
   const lidBandZ = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.25, BOX + 0.16), gold);
-  const lidBow = makeBow(goldRibbon, 1.5, false);
+  const lidBow = makeBow(goldRibbon, 1.5).group;
 
   lidBow.position.y = 0.13;
   lid.add(lidTop, lidBandX, lidBandZ, lidBow);
@@ -358,15 +358,15 @@ export const createGiftScene = (canvas: HTMLCanvasElement): GiftScene | null => 
   flapPivot.add(flap, flapLiner, seal);
   envelope.add(flapPivot);
 
-  // 봉투를 감은 리본: 매듭에서 네 방향으로 나가는 띠. 앞쪽 띠는 풀릴 때 천처럼 휘며 흘러내린다
+  // 봉투를 감은 리본: 매듭에서 네 방향으로 나가는 띠. 풀리면 매듭 쪽부터 봉투 가장자리로 미끄러져 빠진다
   const KNOT_Y = -0.18;
   const BAND_SEG = 18;
   const reach = { x: ENV_W / 2 + 0.025, up: ENV_H / 2 + 0.025 - KNOT_Y, down: ENV_H / 2 + 0.025 + KNOT_Y };
   const bands = [
-    { dx: -1, dy: 0, length: reach.x, phase: 0.4 },
-    { dx: 1, dy: 0, length: reach.x, phase: 2.1 },
-    { dx: 0, dy: 1, length: reach.up, phase: 3.3 },
-    { dx: 0, dy: -1, length: reach.down, phase: 5 },
+    { dx: -1, dy: 0, length: reach.x },
+    { dx: 1, dy: 0, length: reach.x },
+    { dx: 0, dy: 1, length: reach.up },
+    { dx: 0, dy: -1, length: reach.down },
   ].map((band) => {
     const geo = new THREE.BufferGeometry();
     const index: number[] = [];
@@ -390,36 +390,32 @@ export const createGiftScene = (canvas: HTMLCanvasElement): GiftScene | null => 
   });
   let bandsAt = -1;
 
-  const shapeBands = (k: number, width: number) => {
-    bands.forEach(({ dx, dy, length, phase, geo }) => {
+  /** 띠를 매듭 쪽에서 k 만큼 걷어 낸 모양으로 맞춘다. 봉투에 붙은 채 가장자리 쪽만 남는다 */
+  const shapeBands = (k: number) => {
+    bands.forEach(({ dx, dy, length, geo }) => {
       const pos = geo.attributes.position.array as Float32Array;
 
       for (let i = 0; i <= BAND_SEG; i++) {
-        const along = (i / BAND_SEG) * length;
-        const far = along / length;
-        const wave = k * 0.22 * Math.sin(along * 5 + k * 7 + phase) * (0.3 + far);
-        const twist = k * (2.2 * far + phase * 0.3);
-        const half = 0.07 * width;
-        const x = dx * (along + k * 1.2) - dy * wave;
-        const y = KNOT_Y + dy * (along + k * 1.2) + dx * wave - k * k * 2.8;
-        const z = 0.03 + k * 0.4 * (0.5 + 0.5 * Math.sin(along * 3 + k * 5 + phase));
-        const wx = -dy * Math.cos(twist) * half;
-        const wy = dx * Math.cos(twist) * half;
-        const wz = Math.sin(twist) * half;
+        const along = lerp(k * length, length, i / BAND_SEG);
+        const x = dx * along;
+        const y = KNOT_Y + dy * along;
 
-        pos.set([x - wx, y - wy, z - wz, x + wx, y + wy, z + wz], i * 6);
+        pos.set([x + dy * 0.07, y - dx * 0.07, 0.03, x - dy * 0.07, y + dx * 0.07, 0.03], i * 6);
       }
       geo.attributes.position.needsUpdate = true;
       geo.computeVertexNormals();
     });
   };
 
-  const envBow = makeBow(goldRibbon, 0.8, true);
+  // 풀린 매듭은 떨어지면서 옅어져야 해서 재질을 따로 둔다
+  const bowFade = goldRibbon.clone();
 
-  envBow.rotation.x = Math.PI / 2;
-  envBow.position.set(0, KNOT_Y, 0.04);
-  envelope.add(envBow);
-  shapeBands(0, 1);
+  bowFade.transparent = true;
+
+  const envBow = makeBow(bowFade, 0.8);
+
+  envelope.add(envBow.group);
+  shapeBands(0);
 
   const cardFront = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 });
   const cardBackTex = cardBackTexture();
@@ -557,25 +553,30 @@ export const createGiftScene = (canvas: HTMLCanvasElement): GiftScene | null => 
     hero.visible = t > 1.2;
     hero.position.set(0, lerp(0.75, STAGE_Y, riseE), 0);
     hero.scale.setScalar(lerp(0.45, 1, outCubic(rise)));
-    hero.rotation.y = (1 - outCubic(rise)) * Math.PI * -3 + (t >= END ? tilt.x * 0.4 : 0);
-    hero.rotation.x = t >= END ? tilt.y * -0.3 : Math.sin(rise * Math.PI) * -0.35;
-    hero.position.y += t >= END ? Math.sin(clock * 1.3) * 0.04 : 0;
+    hero.rotation.y = (1 - outCubic(rise)) * Math.PI * -3;
+    hero.rotation.x = Math.sin(rise * Math.PI) * -0.35;
 
-    // 5) 리본이 풀린다
-    const bowOut = span(t, 3.05, 3.6);
-    const untie = inOut(span(t, 3.3, 4.05));
+    // 5) 리본이 풀린다: 꼬리를 아래로 당기면 고리가 매듭으로 빨려 들어가고, 풀린 가닥은 살랑이며 떨어져 옅어진다.
+    //    봉투를 감은 띠는 매듭 쪽부터 가장자리로 미끄러져 빠진다
+    const pull = inOut(span(t, 3.05, 3.5));
+    const fall = span(t, 3.45, 4.1);
+    const untie = inOut(span(t, 3.4, 4.05));
+    const knotSize = Math.max(0.0001, 1 - span(t, 3.35, 3.5));
 
-    // 매듭이 부풀었다가 빙글 돌며 풀려 떨어진다
-    envBow.scale.setScalar(Math.max(0.0001, (1 + Math.sin(bowOut * Math.PI) * 0.35) * (1 - inCubic(bowOut))));
-    envBow.rotation.y = bowOut * 3;
-    envBow.position.set(0, KNOT_Y - inCubic(bowOut) * 0.9, 0.04 + Math.sin(bowOut * Math.PI) * 0.5);
+    envBow.loops.forEach((mesh) => mesh.scale.setScalar(Math.max(0.0001, 1 - pull)));
+    envBow.tails.forEach((mesh) => mesh.scale.set(1 + pull * 0.7, 1, 1));
+    envBow.knot.scale.set(knotSize, knotSize * 0.75, knotSize);
+    envBow.group.position.set(Math.sin(fall * 5) * 0.07 * fall, KNOT_Y - fall * fall * 1.5, 0.04 + fall * 0.2);
+    envBow.group.rotation.set(Math.PI / 2, 0, Math.sin(fall * 6) * 0.22 * fall);
+    envBow.group.visible = fall < 1;
+    bowFade.opacity = 1 - span(fall, 0.35, 1);
     if (untie !== bandsAt) {
       bandsAt = untie;
-      shapeBands(untie, 1 - span(t, 3.85, 4.05));
+      shapeBands(untie);
     }
     bands.forEach(({ mesh, back }) => {
-      mesh.visible = t < 4.05;
-      back.visible = t < 3.3;
+      mesh.visible = untie < 1;
+      back.visible = t < 3.4;
     });
 
     // 6) 덮개가 열린다
@@ -620,7 +621,8 @@ export const createGiftScene = (canvas: HTMLCanvasElement): GiftScene | null => 
     const stageDist = lerp(cardDist * 1.9, cardDist, zoom) + 0.5;
     const stageLook = lerp(STAGE_Y + 0.7, STAGE_Y - 0.12, zoom);
 
-    camera.position.set(0, lerp(2.7, stageLook + 0.2, cam), lerp(boxDist, stageDist, cam));
+    // 끝에서는 카드를 정면으로 본다(그 자리에 원본 이미지를 얹는다)
+    camera.position.set(0, lerp(2.7, stageLook + 0.2 * (1 - zoom), cam), lerp(boxDist, stageDist, cam));
     camera.lookAt(0, lerp(0.95, stageLook, cam), 0);
   };
 
@@ -678,12 +680,28 @@ export const createGiftScene = (canvas: HTMLCanvasElement): GiftScene | null => 
       cardFront.map = tex;
       cardFront.needsUpdate = true;
     },
+    cardRect: () => {
+      const scale = canvas.clientHeight / (cardDist * Math.tan(THREE.MathUtils.degToRad(FOV / 2)) * 2);
+      const [width, height] = [CARD_W * scale, CARD_H * scale];
+
+      // 카메라는 카드 중심보다 0.12 아래를 본다
+      return {
+        left: canvas.clientWidth / 2 - width / 2,
+        top: canvas.clientHeight / 2 - 0.12 * scale - height / 2,
+        width,
+        height,
+      };
+    },
+    showCard: (visible) => {
+      card.visible = visible;
+    },
     skip: () => {
       if (playing) time = END;
     },
     reset: () => {
       playing = false;
       time = 0;
+      card.visible = true;
     },
     dispose: () => {
       cancelAnimationFrame(frame);
@@ -694,7 +712,7 @@ export const createGiftScene = (canvas: HTMLCanvasElement): GiftScene | null => 
 
         mesh.geometry?.dispose();
       });
-      [red, redInside, gold, goldRibbon, paper, paperDark, envFace, liner, wax, cardFront, cardBack, confMat].forEach(
+      [red, redInside, gold, goldRibbon, bowFade, paper, paperDark, envFace, liner, wax, cardFront, cardBack, confMat].forEach(
         (m) => m.dispose()
       );
       envTex.dispose();

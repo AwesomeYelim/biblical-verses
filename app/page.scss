@@ -37,6 +37,18 @@ body {
     touch-action: none;
   }
 
+  .card-sharp {
+    position: absolute;
+    border-radius: 0.6%;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+    animation: card-float 4.8s ease-in-out infinite;
+    @keyframes card-float {
+      50% {
+        transform: translateY(-6px);
+      }
+    }
+  }
+
   .card-fallback {
     position: absolute;
     top: 46%;
@@ -166,6 +178,19 @@ body {
   .history-buttons button {
     border: 1px solid rgba($cream, 0.45);
     background-color: rgba(0, 0, 0, 0.28);
+    color: $cream;
+  }
+
+  .notice {
+    flex: 1 1 100%;
+    margin: 0;
+    padding: 10px 14px;
+    border-radius: 14px;
+    background-color: rgba(0, 0, 0, 0.45);
+    font-size: 0.9rem;
+    line-height: 1.5;
+    text-align: center;
+    word-break: keep-all;
     color: $cream;
   }
 

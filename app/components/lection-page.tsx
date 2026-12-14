@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Gowun_Batang } from "next/font/google";
 import randomIndex from "@/app/components/random-index";
 import { drawCard, type Verse } from "@/app/components/card-canvas";
@@ -39,13 +39,16 @@ export const LectionPage = ({ words, year }: Props): JSX.Element => {
   const [name, setName] = useState("");
   const [role, setRole] = useState(ROLES[0]);
   const [fallback, setFallback] = useState("");
+  const [sharp, setSharp] = useState<{ src: string; style: React.CSSProperties } | null>(null);
   const [gift, setGift] = useState<Gift | null>(null);
   const [history, setHistory] = useState<Drawn[]>([]);
   const [showHistory, setShowHistory] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [notice, setNotice] = useState("");
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const sceneRef = useRef<GiftScene | null>(null);
   const cardRef = useRef<HTMLCanvasElement | null>(null);
+  const blobRef = useRef<Blob | null>(null);
   const verseRef = useRef<Verse>({});
 
   const label = gift ? gift.label : name.trim() && [name.trim(), role].filter(Boolean).join(" ");
@@ -80,7 +83,24 @@ export const LectionPage = ({ words, year }: Props): JSX.Element => {
     };
   }, [words]);
 
-  const filename = () => `${[year, label.replace(/\s+/g, "_"), "bible_verses"].filter(Boolean).join("_")}.png`;
+  // 카드가 다 나오면 3D 카드 자리에 원본 이미지를 얹는다. 3D 로 그린 글씨는 흐려서다
+  useLayoutEffect(() => {
+    const scene = sceneRef.current;
+    const card = cardRef.current;
+
+    if (stage !== "done" || !scene || !card) return;
+
+    const src = card.toDataURL("image/jpeg", 0.92);
+    const place = () => setSharp({ src, style: scene.cardRect() });
+
+    place();
+    scene.showCard(false);
+    window.addEventListener("resize", place);
+
+    return () => window.removeEventListener("resize", place);
+  }, [stage]);
+
+  const filename = () => `${[year, label.replace(/\s+/g, "_"), "bible_verses"].filter(Boolean).join("_")}.jpg`;
 
   const remember = (verse: Verse) => {
     const next = [{ year, from: verse.from, description: verse.description, label }, ...history].slice(0, HISTORY_MAX);
@@ -111,8 +131,10 @@ export const LectionPage = ({ words, year }: Props): JSX.Element => {
     });
 
     cardRef.current = card;
+    // 보내기를 누른 그 순간에 공유 창을 띄울 수 있도록 이미지를 미리 만들어 둔다
+    card.toBlob((blob) => (blobRef.current = blob), "image/jpeg", 0.92);
     if (scene) scene.setCard(card);
-    else setFallback(card.toDataURL("image/png"));
+    else setFallback(card.toDataURL("image/jpeg", 0.92));
     await played;
     setStage("done");
   };
@@ -120,7 +142,10 @@ export const LectionPage = ({ words, year }: Props): JSX.Element => {
   const reset = () => {
     sceneRef.current?.reset();
     setFallback("");
+    setSharp(null);
     setCopied(false);
+    setNotice("");
+    blobRef.current = null;
     if (gift) {
       // 받은 선물을 본 뒤에는 내 말씀을 뽑는 화면으로 돌아간다
       window.history.replaceState(null, "", window.location.pathname);
@@ -139,18 +164,16 @@ export const LectionPage = ({ words, year }: Props): JSX.Element => {
     }
   };
 
-  const toBlob = () =>
-    new Promise<Blob | null>((resolve) => {
-      if (!cardRef.current) return resolve(null);
-      cardRef.current.toBlob(resolve, "image/png");
-    });
+  const giftLink = () => {
+    const params = new URLSearchParams({ v: verseRef.current.from, n: label });
 
-  const save = async () => {
-    const blob = await toBlob();
+    return `${window.location.origin}${window.location.pathname}#${params}`;
+  };
 
-    if (!blob) return;
+  const save = () => {
+    if (!blobRef.current) return;
 
-    const url = URL.createObjectURL(blob);
+    const url = URL.createObjectURL(blobRef.current);
     const link = document.createElement("a");
 
     link.href = url;
@@ -161,32 +184,36 @@ export const LectionPage = ({ words, year }: Props): JSX.Element => {
     URL.revokeObjectURL(url);
   };
 
-  /** 폰의 공유 창으로 카드 이미지를 보낸다. 공유를 못 하는 기기는 저장으로 대신한다 */
+  /**
+   * 폰의 공유 창으로 카드를 보낸다. 누른 직후 바로 띄워야 브라우저가 막지 않으므로 기다리는 일을 앞에 두지 않는다.
+   * 이미지를 못 싣는 브라우저는 선물 링크를 보내고, 공유 창이 아예 없으면 이미지를 저장한다
+   */
   const share = async () => {
-    const blob = await toBlob();
+    if (!blobRef.current) return;
 
-    if (!blob) return;
+    const text = `${verseRef.current.description}\n${verseRef.current.from}`;
+    const title = `${year} 내게 주신 하나님의 말씀`;
+    const withImage = { files: [new File([blobRef.current], filename(), { type: "image/jpeg" })], title, text };
+    const withLink = { title, text, url: giftLink() };
 
-    const file = new File([blob], filename(), { type: "image/png" });
-    const data = {
-      files: [file],
-      title: `${year} 내게 주신 하나님의 말씀`,
-      text: `${verseRef.current.description}\n${verseRef.current.from}`,
-    };
-
-    if (!navigator.canShare?.(data)) return save();
+    if (!navigator.share) {
+      save();
+      setNotice("이 기기에는 공유 창이 없어 이미지를 저장했어요. 폰에서 열면 문자나 카카오톡으로 보낼 수 있어요.");
+      return;
+    }
     try {
-      await navigator.share(data);
+      await navigator.share(navigator.canShare?.(withImage) ? withImage : withLink);
     } catch (error) {
       // 사용자가 공유 창을 닫은 경우는 오류가 아니다
-      if ((error as Error).name !== "AbortError") console.error("Error sharing image:", error);
+      if ((error as Error).name === "AbortError") return;
+      save();
+      setNotice("공유 창을 열지 못해 이미지를 저장했어요.");
     }
   };
 
   /** 받는 사람이 같은 말씀을 선물 상자로 열어 보는 주소를 복사한다 */
   const copyLink = async () => {
-    const params = new URLSearchParams({ v: verseRef.current.from, n: label });
-    const url = `${window.location.origin}${window.location.pathname}#${params}`;
+    const url = giftLink();
 
     try {
       await navigator.clipboard.writeText(url);
@@ -206,6 +233,16 @@ export const LectionPage = ({ words, year }: Props): JSX.Element => {
       {fallback && (
         // eslint-disable-next-line @next/next/no-img-element
         <img className="card-fallback" src={fallback} alt={`${verseRef.current.description} ${verseRef.current.from}`} />
+      )}
+
+      {sharp && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          className="card-sharp"
+          src={sharp.src}
+          style={sharp.style}
+          alt={`${verseRef.current.description} ${verseRef.current.from}`}
+        />
       )}
 
       <header className="title">
@@ -268,6 +305,7 @@ export const LectionPage = ({ words, year }: Props): JSX.Element => {
       {stage === "opening" && <p className="hint">화면을 누르면 바로 열려요</p>}
       {stage === "done" && (
         <div className="panel after_img_btn">
+          {notice && <p className="notice">{notice}</p>}
           <button className="share_btn" onClick={share}>
             보내기
           </button>
