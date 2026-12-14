@@ -359,17 +359,17 @@ export const createGiftScene = (canvas: HTMLCanvasElement): GiftScene | null => 
   envelope.add(flapPivot);
 
   // 봉투를 감은 리본: 매듭에서 네 방향으로 나가는 띠와 아래로 늘어진 꼬리 두 가닥.
-  // 풀려도 가닥들은 매듭 자리에서 이어진 한 줄의 리본으로 남아, 느슨해진 뒤 통째로 화면 아래로 흘러내린다
+  // 풀리면 꼬리가 옆으로 당겨져 가로 한 줄로 펴지고, 가로 줄과 세로 줄이 곧은 채로 차례로 빠져나간다
   const KNOT_Y = -0.18;
   const STRAND_SEG = 18;
   const reach = { x: ENV_W / 2 + 0.025, up: ENV_H / 2 + 0.025 - KNOT_Y, down: ENV_H / 2 + 0.025 + KNOT_Y };
   const strands = [
-    { dx: -0.48, dy: -0.88, length: 0.5, phase: 1.2, band: false },
-    { dx: 0.48, dy: -0.88, length: 0.5, phase: 4.1, band: false },
-    { dx: 0, dy: -1, length: reach.down, phase: 5, band: true },
-    { dx: -1, dy: 0, length: reach.x, phase: 0.4, band: true },
-    { dx: 1, dy: 0, length: reach.x, phase: 2.1, band: true },
-    { dx: 0, dy: 1, length: reach.up, phase: 3.3, band: true },
+    { dx: -0.48, dy: -0.88, length: 0.5, band: false },
+    { dx: 0.48, dy: -0.88, length: 0.5, band: false },
+    { dx: 0, dy: -1, length: reach.down, band: true },
+    { dx: -1, dy: 0, length: reach.x, band: true },
+    { dx: 1, dy: 0, length: reach.x, band: true },
+    { dx: 0, dy: 1, length: reach.up, band: true },
   ].map((strand) => {
     const geo = new THREE.BufferGeometry();
     const index: number[] = [];
@@ -399,37 +399,33 @@ export const createGiftScene = (canvas: HTMLCanvasElement): GiftScene | null => 
   let strandsAt = -1;
 
   /**
-   * 가닥들을 풀리는 정도에 맞춰 놓는다. pull 은 꼬리를 당긴 정도, loose 는 풀려 내리는 구간의 진행(0~1).
-   * 모든 가닥이 매듭 자리에서 같은 값으로 움직여 끊어져 보이지 않는다. 중간에 줄이거나 감추지 않고 화면 밖으로 나갈 때까지 떨어뜨린다
+   * 가닥들을 풀리는 정도에 맞춰 놓는다. pull 은 꼬리를 당긴 정도, loose 는 빠져나가는 구간의 진행(0~1).
+   * 가닥은 휘지 않고 곧은 채로 움직인다. 가로 줄은 오른쪽으로, 세로 줄은 아래로 화면 밖까지 미끄러져 나간다
    */
   const shapeStrands = (pull: number, loose: number) => {
-    const slack = inOut(Math.min(1, loose * 2.5));
+    const across = Math.pow(span(loose, 0, 0.65), 2) * (2.5 + 4.5 * camera.aspect);
+    const down = Math.pow(span(loose, 0.3, 1), 2) * 6.5;
 
-    strands.forEach(({ dx, dy, length, phase, band, geo, mesh }) => {
+    strands.forEach(({ dx, dy, length, band, geo, mesh }) => {
       const pos = geo.attributes.position.array as Float32Array;
-      // 띠는 봉투 뒤로 감겨 있던 부분이 딸려 나와 길어진다
-      const full = band ? length + slack * 0.3 : length * (1 + pull * 0.6);
+      // 꼬리는 당겨지면서 옆으로 누워 가로 띠와 한 줄이 되고, 봉투 밖까지 길어진다
+      const tx = band ? dx : lerp(dx, Math.sign(dx), pull);
+      const ty = band ? dy : lerp(dy, 0, pull);
+      const norm = Math.hypot(tx, ty);
+      const ux = tx / norm;
+      const uy = ty / norm;
+      const full = band ? length : lerp(length, reach.x + 0.4, pull);
+      const upright = band && dx === 0;
+      const ox = upright ? 0 : across;
+      const oy = upright ? -down : 0;
+      const z = upright ? 0.03 : 0.045;
 
       for (let i = 0; i <= STRAND_SEG; i++) {
-        const far = i / STRAND_SEG;
-        const along = far * full;
-        const bulge = Math.sin(Math.PI * far);
-        // 매듭 쪽이 먼저 내려가고 끝은 조금 늦게 따라와 천처럼 늘어진다
-        const lag = Math.max(0, loose * 1.15 - far * 0.15);
-        const fall = lag * lag;
-        const sway =
-          fall * 0.2 * Math.sin(loose * 4 + 1) + fall * 0.15 * far * Math.sin(far * 2.5 + loose * 4 + phase);
-        const twist = fall * 1.4 * far;
-        // 풀린 리본의 끝은 뾰족하게 모은다
-        const half = 0.07 * (1 - slack * span(far, 0.86, 1));
-        const x = dx * along + slack * 0.04 * bulge * dy + sway;
-        const y = KNOT_Y + dy * along - slack * 0.06 * bulge * Math.abs(dx) - fall * 4.8;
-        const z = (band ? 0.03 : 0.05) + slack * 0.12 * bulge + fall * 0.3;
-        const wx = -dy * Math.cos(twist) * half;
-        const wy = dx * Math.cos(twist) * half;
-        const wz = Math.sin(twist) * half;
+        const along = (i / STRAND_SEG) * full;
+        const x = ux * along + ox;
+        const y = KNOT_Y + uy * along + oy;
 
-        pos.set([x - wx, y - wy, z - wz, x + wx, y + wy, z + wz], i * 6);
+        pos.set([x + uy * 0.07, y - ux * 0.07, z, x - uy * 0.07, y + ux * 0.07, z], i * 6);
       }
       geo.attributes.position.needsUpdate = true;
       geo.computeVertexNormals();
@@ -589,7 +585,7 @@ export const createGiftScene = (canvas: HTMLCanvasElement): GiftScene | null => 
     hero.rotation.y = (1 - outCubic(rise)) * Math.PI * -3;
     hero.rotation.x = Math.sin(rise * Math.PI) * -0.35;
 
-    // 5) 리본이 풀린다: 꼬리를 당기면 고리가 매듭으로 빨려 들어가고, 리본이 느슨해졌다가 통째로 흘러내린다
+    // 5) 리본이 풀린다: 꼬리를 옆으로 당기면 고리가 매듭으로 빨려 들어가 한 줄로 펴지고, 가로 줄과 세로 줄이 곧게 빠져나간다
     const pull = inOut(span(t, 3.05, 3.45));
     const loose = span(t, 3.38, 4.1);
     const knotSize = Math.max(0.0001, 1 - span(t, 3.32, 3.48));
