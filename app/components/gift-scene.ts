@@ -22,7 +22,7 @@ const ENV_H = 1.72;
 const CARD_W = 1;
 const CARD_H = 1.6;
 const STAGE_Y = 3.1;
-const END = 6.8;
+const END = 7.5;
 const FOV = 40;
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
@@ -358,64 +358,94 @@ export const createGiftScene = (canvas: HTMLCanvasElement): GiftScene | null => 
   flapPivot.add(flap, flapLiner, seal);
   envelope.add(flapPivot);
 
-  // 봉투를 감은 리본: 매듭에서 네 방향으로 나가는 띠. 풀리면 매듭 쪽부터 봉투 가장자리로 미끄러져 빠진다
+  // 봉투를 감은 리본: 매듭에서 네 방향으로 나가는 띠와 아래로 늘어진 꼬리 두 가닥.
+  // 풀려도 가닥들은 매듭 자리에서 이어진 한 줄의 리본으로 남아, 느슨해진 뒤 통째로 화면 아래로 흘러내린다
   const KNOT_Y = -0.18;
-  const BAND_SEG = 18;
+  const STRAND_SEG = 18;
   const reach = { x: ENV_W / 2 + 0.025, up: ENV_H / 2 + 0.025 - KNOT_Y, down: ENV_H / 2 + 0.025 + KNOT_Y };
-  const bands = [
-    { dx: -1, dy: 0, length: reach.x },
-    { dx: 1, dy: 0, length: reach.x },
-    { dx: 0, dy: 1, length: reach.up },
-    { dx: 0, dy: -1, length: reach.down },
-  ].map((band) => {
+  const strands = [
+    { dx: -0.48, dy: -0.88, length: 0.5, phase: 1.2, band: false },
+    { dx: 0.48, dy: -0.88, length: 0.5, phase: 4.1, band: false },
+    { dx: 0, dy: -1, length: reach.down, phase: 5, band: true },
+    { dx: -1, dy: 0, length: reach.x, phase: 0.4, band: true },
+    { dx: 1, dy: 0, length: reach.x, phase: 2.1, band: true },
+    { dx: 0, dy: 1, length: reach.up, phase: 3.3, band: true },
+  ].map((strand) => {
     const geo = new THREE.BufferGeometry();
     const index: number[] = [];
 
-    for (let i = 0; i < BAND_SEG; i++) index.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
-    geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array((BAND_SEG + 1) * 6), 3));
+    for (let i = 0; i < STRAND_SEG; i++) index.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
+    geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array((STRAND_SEG + 1) * 6), 3));
     geo.setIndex(index);
 
     const mesh = new THREE.Mesh(geo, goldRibbon);
     // 봉투가 돌 때 보이는 뒷면 띠. 풀리기 시작하면 감춘다
-    const back = new THREE.Mesh(
-      new THREE.BoxGeometry(band.dx ? band.length : 0.14, band.dy ? band.length : 0.14, 0.004),
-      gold
-    );
+    const back = strand.band
+      ? new THREE.Mesh(
+          new THREE.BoxGeometry(strand.dx ? strand.length : 0.14, strand.dy ? strand.length : 0.14, 0.004),
+          gold
+        )
+      : null;
 
     mesh.frustumCulled = false;
-    back.position.set((band.dx * band.length) / 2, KNOT_Y + (band.dy * band.length) / 2, -0.024);
-    envelope.add(mesh, back);
+    envelope.add(mesh);
+    if (back) {
+      back.position.set((strand.dx * strand.length) / 2, KNOT_Y + (strand.dy * strand.length) / 2, -0.024);
+      envelope.add(back);
+    }
 
-    return { ...band, geo, mesh, back };
+    return { ...strand, geo, mesh, back };
   });
-  let bandsAt = -1;
+  let strandsAt = -1;
 
-  /** 띠를 매듭 쪽에서 k 만큼 걷어 낸 모양으로 맞춘다. 봉투에 붙은 채 가장자리 쪽만 남는다 */
-  const shapeBands = (k: number) => {
-    bands.forEach(({ dx, dy, length, geo }) => {
+  /**
+   * 가닥들을 풀리는 정도에 맞춰 놓는다. pull 은 꼬리를 당긴 정도, loose 는 풀려 내리는 구간의 진행(0~1).
+   * 모든 가닥이 매듭 자리에서 같은 값으로 움직여 끊어져 보이지 않는다. 중간에 줄이거나 감추지 않고 화면 밖으로 나갈 때까지 떨어뜨린다
+   */
+  const shapeStrands = (pull: number, loose: number) => {
+    const slack = inOut(Math.min(1, loose * 2.5));
+
+    strands.forEach(({ dx, dy, length, phase, band, geo, mesh }) => {
       const pos = geo.attributes.position.array as Float32Array;
+      // 띠는 봉투 뒤로 감겨 있던 부분이 딸려 나와 길어진다
+      const full = band ? length + slack * 0.3 : length * (1 + pull * 0.6);
 
-      for (let i = 0; i <= BAND_SEG; i++) {
-        const along = lerp(k * length, length, i / BAND_SEG);
-        const x = dx * along;
-        const y = KNOT_Y + dy * along;
+      for (let i = 0; i <= STRAND_SEG; i++) {
+        const far = i / STRAND_SEG;
+        const along = far * full;
+        const bulge = Math.sin(Math.PI * far);
+        // 매듭 쪽이 먼저 내려가고 끝은 조금 늦게 따라와 천처럼 늘어진다
+        const lag = Math.max(0, loose * 1.15 - far * 0.15);
+        const fall = lag * lag;
+        const sway =
+          fall * 0.2 * Math.sin(loose * 4 + 1) + fall * 0.15 * far * Math.sin(far * 2.5 + loose * 4 + phase);
+        const twist = fall * 1.4 * far;
+        // 풀린 리본의 끝은 뾰족하게 모은다
+        const half = 0.07 * (1 - slack * span(far, 0.86, 1));
+        const x = dx * along + slack * 0.04 * bulge * dy + sway;
+        const y = KNOT_Y + dy * along - slack * 0.06 * bulge * Math.abs(dx) - fall * 4.8;
+        const z = (band ? 0.03 : 0.05) + slack * 0.12 * bulge + fall * 0.3;
+        const wx = -dy * Math.cos(twist) * half;
+        const wy = dx * Math.cos(twist) * half;
+        const wz = Math.sin(twist) * half;
 
-        pos.set([x + dy * 0.07, y - dx * 0.07, 0.03, x - dy * 0.07, y + dx * 0.07, 0.03], i * 6);
+        pos.set([x - wx, y - wy, z - wz, x + wx, y + wy, z + wz], i * 6);
       }
       geo.attributes.position.needsUpdate = true;
       geo.computeVertexNormals();
+      mesh.visible = loose < 1;
     });
   };
 
-  // 풀린 매듭은 떨어지면서 옅어져야 해서 재질을 따로 둔다
-  const bowFade = goldRibbon.clone();
+  const envBow = makeBow(goldRibbon, 0.8);
 
-  bowFade.transparent = true;
-
-  const envBow = makeBow(bowFade, 0.8);
+  // 꼬리는 위의 가닥이 대신한다
+  envBow.tails.forEach((mesh) => (mesh.visible = false));
+  envBow.group.rotation.x = Math.PI / 2;
+  envBow.group.position.set(0, KNOT_Y, 0.04);
 
   envelope.add(envBow.group);
-  shapeBands(0);
+  shapeStrands(0, 0);
 
   const cardFront = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 });
   const cardBackTex = cardBackTexture();
@@ -515,7 +545,10 @@ export const createGiftScene = (canvas: HTMLCanvasElement): GiftScene | null => 
   };
 
   /** 장면 전체를 시간 t 의 모습으로 맞춘다. 모든 값이 t 만으로 정해져서 건너뛰기·되돌리기가 같은 함수다 */
-  const apply = (t: number) => {
+  const apply = (now: number) => {
+    // 리본이 풀리는 구간(3.05~4.1)만 천천히 흐르게 시간을 늘린다. 아래 숫자는 모두 늘리기 전 기준이다
+    const t = now < 3.05 ? now : now < 4.8 ? 3.05 + (now - 3.05) * 0.6 : now - 0.7;
+
     // 1) 흔들림과 폴짝
     const shake = span(t, 0, 0.7);
     const idle = t === 0 ? 1 : 0;
@@ -556,32 +589,25 @@ export const createGiftScene = (canvas: HTMLCanvasElement): GiftScene | null => 
     hero.rotation.y = (1 - outCubic(rise)) * Math.PI * -3;
     hero.rotation.x = Math.sin(rise * Math.PI) * -0.35;
 
-    // 5) 리본이 풀린다: 꼬리를 아래로 당기면 고리가 매듭으로 빨려 들어가고, 풀린 가닥은 살랑이며 떨어져 옅어진다.
-    //    봉투를 감은 띠는 매듭 쪽부터 가장자리로 미끄러져 빠진다
-    const pull = inOut(span(t, 3.05, 3.5));
-    const fall = span(t, 3.45, 4.1);
-    const untie = inOut(span(t, 3.4, 4.05));
-    const knotSize = Math.max(0.0001, 1 - span(t, 3.35, 3.5));
+    // 5) 리본이 풀린다: 꼬리를 당기면 고리가 매듭으로 빨려 들어가고, 리본이 느슨해졌다가 통째로 흘러내린다
+    const pull = inOut(span(t, 3.05, 3.45));
+    const loose = span(t, 3.38, 4.1);
+    const knotSize = Math.max(0.0001, 1 - span(t, 3.32, 3.48));
 
     envBow.loops.forEach((mesh) => mesh.scale.setScalar(Math.max(0.0001, 1 - pull)));
-    envBow.tails.forEach((mesh) => mesh.scale.set(1 + pull * 0.7, 1, 1));
     envBow.knot.scale.set(knotSize, knotSize * 0.75, knotSize);
-    envBow.group.position.set(Math.sin(fall * 5) * 0.07 * fall, KNOT_Y - fall * fall * 1.5, 0.04 + fall * 0.2);
-    envBow.group.rotation.set(Math.PI / 2, 0, Math.sin(fall * 6) * 0.22 * fall);
-    envBow.group.visible = fall < 1;
-    bowFade.opacity = 1 - span(fall, 0.35, 1);
-    if (untie !== bandsAt) {
-      bandsAt = untie;
-      shapeBands(untie);
+    envBow.group.visible = t < 3.48;
+    if (pull + loose !== strandsAt) {
+      strandsAt = pull + loose;
+      shapeStrands(pull, loose);
     }
-    bands.forEach(({ mesh, back }) => {
-      mesh.visible = untie < 1;
-      back.visible = t < 3.4;
+    strands.forEach(({ back }) => {
+      if (back) back.visible = t < 3.38;
     });
 
     // 6) 덮개가 열린다
     // 다 열린 덮개는 올라오는 카드 뒤에 있어야 해서 봉투 뒷면 쪽으로 옮긴다
-    flapPivot.rotation.x = -outBack(span(t, 3.9, 4.6)) * Math.PI * 1.04;
+    flapPivot.rotation.x = -outBack(span(t, 4, 4.6)) * Math.PI * 1.04;
     flapPivot.position.z = lerp(0.022, -0.03, span(t, 4.2, 4.45));
 
     // 7) 카드가 올라와 앞으로 돌며 나온다
@@ -712,7 +738,7 @@ export const createGiftScene = (canvas: HTMLCanvasElement): GiftScene | null => 
 
         mesh.geometry?.dispose();
       });
-      [red, redInside, gold, goldRibbon, bowFade, paper, paperDark, envFace, liner, wax, cardFront, cardBack, confMat].forEach(
+      [red, redInside, gold, goldRibbon, paper, paperDark, envFace, liner, wax, cardFront, cardBack, confMat].forEach(
         (m) => m.dispose()
       );
       envTex.dispose();
